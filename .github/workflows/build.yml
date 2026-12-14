@@ -1,0 +1,119 @@
+name: Build Color Path Sort
+
+on:
+  workflow_dispatch:   # Ручной запуск
+    inputs:
+      build_type:
+        description: 'Build type'
+        required: true
+        default: 'test'
+        type: choice
+        options:
+          - test
+          - release
+  push:
+    branches: [ main, master ]
+
+env:
+  GODOT_VERSION: 4.3-stable
+  EXPORT_NAME: ColorPathSort
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Godot
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: ${{ env.GODOT_VERSION }}
+          include-templates: true
+
+      - name: Set build type
+        id: buildtype
+        run: |
+          if [ "${{ github.event.inputs.build_type }}" = "release" ]; then
+            echo "IS_TEST=false" >> $GITHUB_OUTPUT
+            echo "SUFFIX=release" >> $GITHUB_OUTPUT
+          else
+            echo "IS_TEST=true" >> $GITHUB_OUTPUT
+            echo "SUFFIX=test" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Patch GameConfig for build type
+        run: |
+          if [ "${{ steps.buildtype.outputs.IS_TEST }}" = "false" ]; then
+            sed -i 's/const IS_TEST_BUILD: bool = true/const IS_TEST_BUILD: bool = false/' scripts/GameConfig.gd
+            echo "Switched to PRODUCTION build (ads enabled)"
+          else
+            echo "Keeping TEST build (ads disabled)"
+          fi
+          cat scripts/GameConfig.gd | head -20
+
+      - name: Create export presets
+        run: |
+          mkdir -p build
+          cat > export_presets.cfg << 'EOF'
+          [preset.0]
+          name="Web"
+          platform="Web"
+          runnable=true
+          dedicated_server=false
+          custom_features=""
+          export_filter="all_resources"
+          include_filter=""
+          exclude_filter=""
+          export_path="build/index.html"
+          encryption_include_filters=""
+          encryption_exclude_filters=""
+          encrypt_pck=false
+          encrypt_directory=false
+          
+          [preset.0.options]
+          custom_template/debug=""
+          custom_template/release=""
+          variant/extensions_support=false
+          vram_texture_compression/for_desktop=true
+          vram_texture_compression/for_mobile=false
+          html/export_icon=true
+          html/custom_html_shell=""
+          html/head_include=""
+          html/canvas_resize_policy=2
+          html/focus_canvas_on_start=true
+          html/experimental_virtual_keyboard=false
+          progressive_web_app/enabled=false
+          progressive_web_app/offline_page=""
+          progressive_web_app/display=1
+          progressive_web_app/orientation=0
+          progressive_web_app/icon_144x144=""
+          progressive_web_app/icon_180x180=""
+          progressive_web_app/icon_512x512=""
+          progressive_web_app/background_color=Color(0, 0, 0, 1)
+          EOF
+
+      - name: Export Web build
+        run: |
+          mkdir -p build
+          godot --headless --export-release "Web" build/index.html || true
+          # Fallback if templates issue
+          if [ ! -f build/index.html ]; then
+            echo "Trying alternative export..."
+            godot --headless --path . --export-release "Web" build/index.html
+          fi
+          ls -la build/
+
+      - name: Create ZIP archive
+        run: |
+          cd build
+          zip -r ../ColorPathSort-${{ steps.buildtype.outputs.SUFFIX }}.zip .
+          cd ..
+          ls -lh *.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ColorPathSort-${{ steps.buildtype.outputs.SUFFIX }}
+          path: ColorPathSort-${{ steps.buildtype.outputs.SUFFIX }}.zip
+          retention-days: 14
