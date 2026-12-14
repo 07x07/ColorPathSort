@@ -1,7 +1,7 @@
 name: Build Color Path Sort
 
 on:
-  workflow_dispatch:   # Ручной запуск
+  workflow_dispatch:
     inputs:
       build_type:
         description: 'Build type'
@@ -12,18 +12,32 @@ on:
           - test
           - release
   push:
-    branches: [ main, master ]
+    branches: [main, master]
 
 env:
   GODOT_VERSION: 4.3.0
-  EXPORT_NAME: ColorPathSort
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0 ndk;23.2.8568313'
+
+      - name: Set NDK path
+        run: echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/23.2.8568313" >> $GITHUB_ENV
 
       - name: Setup Godot
         uses: chickensoft-games/setup-godot@v2
@@ -43,78 +57,51 @@ jobs:
             echo "SUFFIX=test" >> $GITHUB_OUTPUT
           fi
 
-      - name: Patch GameConfig for build type
+      - name: Patch GameConfig
         run: |
           if [ "${{ steps.buildtype.outputs.IS_TEST }}" = "false" ]; then
             sed -i 's/const IS_TEST_BUILD: bool = true/const IS_TEST_BUILD: bool = false/' scripts/GameConfig.gd
-            echo "Switched to PRODUCTION build (ads enabled)"
-          else
-            echo "Keeping TEST build (ads disabled)"
           fi
-          cat scripts/GameConfig.gd | head -20
 
-      - name: Create export presets
+      - name: Create Android export preset
         run: |
           mkdir -p build
-          cat > export_presets.cfg << 'EOF'
+          cat > export_presets.cfg <<'PRESET'
           [preset.0]
-          name="Web"
-          platform="Web"
+          name="Android"
+          platform="Android"
           runnable=true
           dedicated_server=false
           custom_features=""
           export_filter="all_resources"
           include_filter=""
           exclude_filter=""
-          export_path="build/index.html"
+          export_path="build/ColorPathSort.apk"
           encryption_include_filters=""
           encryption_exclude_filters=""
           encrypt_pck=false
           encrypt_directory=false
-          
+
           [preset.0.options]
           custom_template/debug=""
           custom_template/release=""
-          variant/extensions_support=false
-          vram_texture_compression/for_desktop=true
-          vram_texture_compression/for_mobile=false
-          html/export_icon=true
-          html/custom_html_shell=""
-          html/head_include=""
-          html/canvas_resize_policy=2
-          html/focus_canvas_on_start=true
-          html/experimental_virtual_keyboard=false
-          progressive_web_app/enabled=false
-          progressive_web_app/offline_page=""
-          progressive_web_app/display=1
-          progressive_web_app/orientation=0
-          progressive_web_app/icon_144x144=""
-          progressive_web_app/icon_180x180=""
-          progressive_web_app/icon_512x512=""
-          progressive_web_app/background_color=Color(0, 0, 0, 1)
-          EOF
+          package/unique_name="com.colorpathsort.game"
+          package/name="Color Path Sort"
+          version/code=1
+          version/name="1.0"
+          architectures/armeabi-v7a=false
+          architectures/arm64-v8a=true
+          PRESET
 
-      - name: Export Web build
-        run: |
-          mkdir -p build
-          godot --headless --export-release "Web" build/index.html || true
-          # Fallback if templates issue
-          if [ ! -f build/index.html ]; then
-            echo "Trying alternative export..."
-            godot --headless --path . --export-release "Web" build/index.html
-          fi
-          ls -la build/
+      - name: Import project
+        run: godot --headless --editor --path . --quit
 
-      - name: Create ZIP archive
-        run: |
-          cd build
-          zip -r ../ColorPathSort-${{ steps.buildtype.outputs.SUFFIX }}.zip .
-          cd ..
-          ls -lh *.zip
+      - name: Export Android APK
+        run: godot --headless --path . --export-debug "Android" build/ColorPathSort.apk
 
-      - name: Upload artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: ColorPathSort-${{ steps.buildtype.outputs.SUFFIX }}
-          path: ColorPathSort-${{ steps.buildtype.outputs.SUFFIX }}.zip
+          name: ColorPathSort-${{ steps.buildtype.outputs.SUFFIX }}-APK
+          path: build/ColorPathSort.apk
           retention-days: 14
